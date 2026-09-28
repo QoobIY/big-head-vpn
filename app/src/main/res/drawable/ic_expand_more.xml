@@ -6,7 +6,7 @@
     <path
         android:fillColor="@android:color/transparent"
         android:pathData="M6,9l6,6 6,-6"
-        android:strokeColor="#5C6367"
+        android:strokeColor="@color/app_muted"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:strokeWidth="2" />

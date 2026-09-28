@@ -5,11 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
-import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.widget.RemoteViews
 import android.widget.Toast
 import app.bighead.vpn.R
 import app.bighead.vpn.core.ProfileStore
@@ -171,6 +171,12 @@ class BigHeadVpnService : VpnService() {
             Intent(this, BigHeadVpnService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val reconnectIntent = PendingIntent.getService(
+            this,
+            5,
+            Intent(this, BigHeadVpnService::class.java).setAction(ACTION_SWITCH_PROFILE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val deleteIntent = PendingIntent.getService(
             this,
             4,
@@ -178,8 +184,21 @@ class BigHeadVpnService : VpnService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        fun notificationView(layout: Int) = RemoteViews(packageName, layout).apply {
+            setTextViewText(R.id.notification_title, title)
+            setTextViewText(R.id.notification_server, text)
+            setOnClickPendingIntent(R.id.notification_info, openIntent)
+            setOnClickPendingIntent(R.id.notification_reconnect, reconnectIntent)
+            setOnClickPendingIntent(R.id.notification_stop, stopIntent)
+        }
+
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_status)
+            .setColor(getColor(R.color.notification_purple))
+            .setColorized(true)
+            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(notificationView(R.layout.notification_vpn_compact))
+            .setCustomBigContentView(notificationView(R.layout.notification_vpn_expanded))
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(openIntent)
@@ -191,13 +210,6 @@ class BigHeadVpnService : VpnService() {
             .setPriority(Notification.PRIORITY_LOW)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setShowWhen(false)
-            .addAction(
-                Notification.Action.Builder(
-                    Icon.createWithResource(this, R.drawable.ic_status),
-                    "Выключить",
-                    stopIntent,
-                ).build(),
-            )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)

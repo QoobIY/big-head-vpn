@@ -1,3 +1,9 @@
 <resources>
-    <color name="ic_launcher_background">#101418</color>
+    <color name="ic_launcher_background">#14111A</color>
+    <color name="brand_accent">#E0B2FF</color>
+    <color name="app_canvas">#14111A</color>
+    <color name="app_panel">#1F1B27</color>
+    <color name="app_text">#F5EFFA</color>
+    <color name="app_muted">#B4A9C1</color>
+    <color name="notification_purple">#563773</color>
 </resources>

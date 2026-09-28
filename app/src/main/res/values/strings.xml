@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Big Head VPN</string>
+    <string name="reconnect">Переподключить</string>
+    <string name="disconnect">Отключиться</string>
 </resources>

@@ -1,8 +1,21 @@
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">#F8F6F1</item>
-        <item name="android:statusBarColor">#F8F6F1</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">@color/app_canvas</item>
+        <item name="android:statusBarColor">@color/app_canvas</item>
+        <item name="android:windowBackground">@color/app_canvas</item>
+        <item name="android:colorBackground">@color/app_canvas</item>
+        <item name="android:colorAccent">@color/brand_accent</item>
+        <item name="android:colorControlHighlight">#33E0B2FF</item>
+        <item name="android:textColorPrimary">@color/app_text</item>
+        <item name="android:textColorSecondary">@color/app_muted</item>
+        <item name="android:alertDialogTheme">@style/BrandDialogTheme</item>
+    </style>
+    <style name="BrandDialogTheme" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/brand_accent</item>
+        <item name="android:colorBackground">@color/app_panel</item>
+        <item name="android:textColorPrimary">@color/app_text</item>
+        <item name="android:textColorSecondary">@color/app_muted</item>
     </style>
 </resources>

@@ -5,12 +5,14 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ClipboardManager
+import android.content.res.ColorStateList
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -29,6 +31,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -124,7 +127,22 @@ class MainActivity : Activity() {
     }
 
     private fun buildContent(): View {
-        val screen = FrameLayout(this).apply { setBackgroundColor(COLOR_CANVAS) }
+        val screen = FrameLayout(this).apply {
+            setBackgroundColor(COLOR_CANVAS)
+            setOnApplyWindowInsetsListener { view, insets ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout(),
+                    )
+                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                        insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                }
+                insets
+            }
+        }
         contentRoot = screen
         val scroll = ScrollView(this).apply {
             setBackgroundColor(COLOR_CANVAS)
@@ -143,24 +161,39 @@ class MainActivity : Activity() {
         rootView = root
         scroll.addView(root, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 
-        root.addView(TextView(this).apply {
-            text = "Big Head VPN"
-            textSize = 28f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(COLOR_INK)
-            includeFontPadding = false
-        })
-
-        root.addView(TextView(this).apply {
-            text = "VPN"
-            textSize = 13f
-            setTextColor(COLOR_MUTED)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(12))
-        })
+        val brandHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(20))
+        }
+        brandHeader.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_brand)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(dp(80), dp(80)).apply { rightMargin = dp(14) })
+        brandHeader.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label("BIG HEAD", 24f, COLOR_INK, bold = true).apply {
+                letterSpacing = 0.06f
+            })
+            addView(label("VPN · Твоя сеть. Твои правила.", 12f, COLOR_MUTED).apply {
+                setPadding(0, dp(4), 0, 0)
+            })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(brandHeader, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
 
         val statusPanel = panel()
+        statusPanel.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(COLOR_SIGNAL_SOFT, COLOR_PANEL),
+        ).apply { cornerRadius = dp(20).toFloat(); setStroke(dp(1), COLOR_LINE) }
         root.addView(statusPanel)
+        statusPanel.addView(label("ПОДКЛЮЧЕНИЕ", 11f, COLOR_SIGNAL, bold = true).apply {
+            letterSpacing = 0.12f
+            setPadding(0, 0, 0, dp(12))
+        })
         statusText = label("Отключено", 22f, COLOR_INK, bold = true)
         statusPanel.addView(statusText)
         profileText = label("", 15f, COLOR_MUTED)
@@ -186,14 +219,17 @@ class MainActivity : Activity() {
         uptimeText.setPadding(0, dp(6), 0, 0)
         statusPanel.addView(uptimeText)
 
-        connectButton = primaryButton("Включить")
+        connectButton = primaryButton("Подключиться")
         connectButton.setOnClickListener { toggleVpn() }
-        root.addView(connectButton)
+        connectButton.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(54),
+        ).apply { topMargin = dp(18) }
+        statusPanel.addView(connectButton)
 
         val serversPanel = panel()
         root.addView(serversPanel)
         serversPanel.addView(sectionHeader(
-            "Серверы",
+            "# Серверы",
             iconActionButton(R.drawable.ic_latency, "Проверить задержку").apply {
                 setOnClickListener { checkAllPings() }
             },
@@ -244,7 +280,7 @@ class MainActivity : Activity() {
 
         val appsPanel = panel()
         root.addView(appsPanel)
-        appsPanel.addView(sectionTitle("Приложения"))
+        appsPanel.addView(sectionTitle("# Приложения"))
         appsText = label("", 15f, COLOR_MUTED)
         appsText.setPadding(0, dp(8), 0, dp(12))
         appsPanel.addView(appsText)
@@ -300,16 +336,18 @@ class MainActivity : Activity() {
         val running = store.vpnRunning
         val connecting = store.vpnConnecting
         statusText.text = when {
-            connecting -> "Подключение..."
-            running -> "Подключено"
-            else -> "Отключено"
+            connecting -> "◌  Подключение…"
+            running -> "●  Подключено"
+            else -> "○  Не подключено"
         }
         connectButton.text = when {
             connecting -> "Подключается..."
-            running -> "Выключить"
-            else -> "Включить"
+            running -> "Отключиться"
+            else -> "Подключиться"
         }
+        statusText.setTextColor(if (running || connecting) COLOR_SIGNAL else COLOR_INK)
         connectButton.isEnabled = !connecting
+        connectButton.alpha = if (connecting) 0.55f else 1f
         profileText.text = if (profile == null) {
             "Добавьте сервер из буфера или вручную"
         } else {
@@ -460,8 +498,8 @@ class MainActivity : Activity() {
             minHeight = 0
             minWidth = 0
             setPadding(dp(10), 0, dp(10), 0)
-            setTextColor(COLOR_INK)
-            background = rounded(if (active) COLOR_SIGNAL else Color.WHITE, dp(7), COLOR_LINE)
+            setTextColor(if (active) COLOR_ON_SIGNAL else COLOR_INK)
+            background = rounded(if (active) COLOR_SIGNAL else COLOR_SURFACE, dp(7), COLOR_LINE)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply {
                 rightMargin = dp(6)
                 topMargin = dp(5)
@@ -592,7 +630,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(6), dp(6), dp(6))
-            background = rounded(COLOR_INK, dp(9), COLOR_INK)
+            background = rounded(COLOR_SURFACE, dp(12), COLOR_LINE)
             elevation = dp(8).toFloat()
             addView(label(message, 14f, Color.WHITE), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(compactActionButton("Отменить").apply {
@@ -909,11 +947,13 @@ class MainActivity : Activity() {
 
         val search = EditText(this).apply {
             hint = "Поиск по названию или пакету"
+            setTextColor(COLOR_INK)
+            setHintTextColor(COLOR_MUTED)
             setSingleLine(true)
             textSize = 16f
             inputType = InputType.TYPE_CLASS_TEXT
             setPadding(dp(14), 0, dp(14), 0)
-            background = rounded(Color.WHITE, dp(8), COLOR_LINE)
+            background = rounded(COLOR_PANEL, dp(12), COLOR_LINE)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(54),
@@ -1005,7 +1045,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12), dp(10), dp(12), dp(10))
-                background = rounded(if (active) COLOR_SIGNAL_SOFT else Color.WHITE, dp(8), COLOR_LINE)
+                background = rounded(if (active) COLOR_SIGNAL_SOFT else COLOR_SURFACE, dp(8), COLOR_LINE)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1068,8 +1108,8 @@ class MainActivity : Activity() {
     private fun panel(): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(11), dp(12), dp(11))
-            background = rounded(Color.WHITE, dp(8), COLOR_LINE)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = rounded(COLOR_PANEL, dp(18), COLOR_PANEL)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1099,7 +1139,7 @@ class MainActivity : Activity() {
     }
 
     private fun primaryButton(textValue: String): Button {
-        return button(textValue, COLOR_INK, COLOR_SIGNAL)
+        return button(textValue, COLOR_ON_SIGNAL, COLOR_SIGNAL)
     }
 
     private fun secondaryButton(textValue: String): Button {
@@ -1128,6 +1168,7 @@ class MainActivity : Activity() {
     private fun iconActionButton(drawableRes: Int, description: String): ImageButton {
         return ImageButton(this).apply {
             setImageResource(drawableRes)
+            imageTintList = ColorStateList.valueOf(COLOR_MUTED)
             contentDescription = description
             tooltipText = description
             scaleType = android.widget.ImageView.ScaleType.CENTER
@@ -1144,7 +1185,7 @@ class MainActivity : Activity() {
     }
 
     private fun deleteIconButton(): Button {
-        return button("×", Color.WHITE, COLOR_DANGER).apply {
+        return button("×", COLOR_ON_SIGNAL, COLOR_DANGER).apply {
             textSize = 18f
             minWidth = 0
             minHeight = 0
@@ -1156,12 +1197,16 @@ class MainActivity : Activity() {
     private fun button(textValue: String, textColor: Int, fillColor: Int): Button {
         return Button(this).apply {
             text = textValue
-            textSize = 16f
+            textSize = 14f
             isAllCaps = false
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textColor)
             minHeight = dp(46)
-            background = rounded(fillColor, dp(8), COLOR_LINE)
+            background = RippleDrawable(
+                ColorStateList.valueOf(0x33E0B2FF),
+                rounded(fillColor, dp(12), if (fillColor == COLOR_SIGNAL) COLOR_SIGNAL else COLOR_LINE),
+                rounded(Color.WHITE, dp(12), Color.WHITE),
+            )
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(48),
@@ -1170,7 +1215,7 @@ class MainActivity : Activity() {
     }
 
     private fun sectionTitle(textValue: String): TextView {
-        return label(textValue, 18f, COLOR_INK, bold = true)
+        return label(textValue, 17f, COLOR_INK, bold = true)
     }
 
     private fun emptyText(textValue: String): TextView {
@@ -1201,13 +1246,15 @@ class MainActivity : Activity() {
     companion object {
         private const val VPN_PERMISSION_REQUEST = 42
         private const val NOTIFICATION_PERMISSION_REQUEST = 43
-        private val COLOR_CANVAS = Color.rgb(248, 246, 241)
-        private val COLOR_SURFACE = Color.rgb(235, 240, 236)
-        private val COLOR_SIGNAL = Color.rgb(232, 247, 101)
-        private val COLOR_SIGNAL_SOFT = Color.rgb(245, 250, 205)
-        private val COLOR_INK = Color.rgb(16, 20, 24)
-        private val COLOR_MUTED = Color.rgb(92, 99, 103)
-        private val COLOR_LINE = Color.rgb(216, 218, 210)
-        private val COLOR_DANGER = Color.rgb(211, 68, 68)
+        private val COLOR_CANVAS = Color.rgb(20, 17, 26)
+        private val COLOR_PANEL = Color.rgb(31, 27, 39)
+        private val COLOR_SURFACE = Color.rgb(42, 36, 52)
+        private val COLOR_SIGNAL = Color.rgb(224, 178, 255)
+        private val COLOR_ON_SIGNAL = Color.rgb(36, 21, 48)
+        private val COLOR_SIGNAL_SOFT = Color.rgb(62, 43, 80)
+        private val COLOR_INK = Color.rgb(245, 239, 250)
+        private val COLOR_MUTED = Color.rgb(180, 169, 193)
+        private val COLOR_LINE = Color.rgb(66, 55, 79)
+        private val COLOR_DANGER = Color.rgb(242, 132, 151)
     }
 }
