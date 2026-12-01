@@ -40,7 +40,9 @@ import android.widget.TextView
 import android.widget.Toast
 import app.bighead.vpn.R
 import app.bighead.vpn.core.InstalledApp
+import app.bighead.vpn.core.AmneziaPremiumClient
 import app.bighead.vpn.core.InstalledAppRepository
+import app.bighead.vpn.core.Protocol
 import app.bighead.vpn.core.ProfileStore
 import app.bighead.vpn.core.SubscriptionGroup
 import app.bighead.vpn.core.VpnProfile
@@ -123,6 +125,9 @@ class MainActivity : Activity() {
             store.vpnRunning = false
             renderState()
             startService(Intent(this, BigHeadVpnService::class.java))
+        } else if (requestCode == CONF_FILE_REQUEST && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            importConfUri(uri)
         }
     }
 
@@ -277,6 +282,9 @@ class MainActivity : Activity() {
             secondaryButton("Вставить из буфера").apply { setOnClickListener { pasteProfiles() } },
             secondaryButton("Ввести вручную").apply { setOnClickListener { showProfileDialog() } },
         ))
+        serversPanel.addView(secondaryButton("Импорт .conf").apply {
+            setOnClickListener { openConfFilePicker() }
+        })
 
         val appsPanel = panel()
         root.addView(appsPanel)
@@ -509,7 +517,10 @@ class MainActivity : Activity() {
     }
 
     private fun profileVariantLabel(profile: VpnProfile): String {
-        if (profile.protocol == app.bighead.vpn.core.Protocol.HYSTERIA) return "Hysteria H2"
+        if (profile.protocol == Protocol.HYSTERIA) return "Hysteria H2"
+        if (profile.protocol == Protocol.AMNEZIA_WG) {
+            return if (Protocol.isAwgPremiumUri(profile.uri)) "AWG · облако" else "AmneziaWG"
+        }
         val uri = runCatching { Uri.parse(profile.uri.substringBefore('#')) }.getOrNull()
         val transport = uri?.getQueryParameter("type").orEmpty().ifBlank { "tcp" }.lowercase()
         val flow = uri?.getQueryParameter("flow").orEmpty().lowercase()
@@ -552,6 +563,10 @@ class MainActivity : Activity() {
                 }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(3) })
                 addView(groupLabel(group.name, count).apply {
                     setPadding(0, dp(7), 0, dp(7))
+                    isFocusable = true
+                    setOnFocusChangeListener { view, focused ->
+                        view.background = if (focused) rounded(COLOR_SURFACE, dp(6), COLOR_SIGNAL) else null
+                    }
                     setOnClickListener { toggleSubscriptionGroup(group.id) }
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(compactActionButton("Обновить").apply {
@@ -778,6 +793,13 @@ class MainActivity : Activity() {
             ?.toString()
             .orEmpty()
 
+        AmneziaPremiumClient.extractVpnKey(text)?.let { vpnKey ->
+            if (AmneziaPremiumClient.isAmneziaPremiumKey(vpnKey)) {
+                importAmneziaPremium(vpnKey)
+                return
+            }
+        }
+
         if (isSubscriptionLink(text)) {
             importSubscription(text.trim())
             return
@@ -787,7 +809,7 @@ class MainActivity : Activity() {
         val added = store.addProfiles(imported)
         val message = when {
             text.isBlank() -> "Буфер обмена пуст"
-            imported.isEmpty() -> "В буфере нет VLESS или Hysteria профилей"
+            imported.isEmpty() -> "В буфере нет VLESS, Hysteria или AmneziaWG профилей"
             added == 0 -> "Эти серверы уже добавлены"
             added == 1 -> "Добавлен 1 сервер"
             else -> "Добавлено серверов: $added"
@@ -832,7 +854,11 @@ class MainActivity : Activity() {
     }
 
     private fun refreshSubscription(group: SubscriptionGroup) {
-        importSubscription(group.url, group)
+        if (AmneziaPremiumClient.isAmneziaPremiumKey(group.url)) {
+            importAmneziaPremium(group.url, group)
+        } else {
+            importSubscription(group.url, group)
+        }
     }
 
     private fun fetchSubscription(link: String): String {
@@ -854,9 +880,38 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openConfFilePicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(intent, CONF_FILE_REQUEST)
+    }
+
+    private fun importConfUri(uri: Uri) {
+        val text = runCatching {
+            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull().orEmpty()
+        val displayName = runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+
+        val profile = store.importFromConf(text, displayName)
+        val added = if (profile != null) store.addProfiles(listOf(profile)) else 0
+        val message = when {
+            profile == null -> "Не удалось распознать AmneziaWG .conf"
+            added == 0 -> "Этот сервер уже добавлен"
+            else -> "Добавлен AmneziaWG: ${profile.name}"
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        renderState()
+    }
+
     private fun showProfileDialog() {
         val input = EditText(this).apply {
-            hint = "vless://... или hysteria2://..."
+            hint = "vless://..., hysteria2://..., vpn://... или [Interface]..."
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             minLines = 4
             setSingleLine(false)
@@ -868,6 +923,13 @@ class MainActivity : Activity() {
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить") { _, _ ->
                 val text = input.text.toString().trim()
+                AmneziaPremiumClient.extractVpnKey(text)?.let { vpnKey ->
+                    if (AmneziaPremiumClient.isAmneziaPremiumKey(vpnKey)) {
+                        importAmneziaPremium(vpnKey)
+                        return@setPositiveButton
+                    }
+                }
+
                 if (isSubscriptionLink(text)) {
                     importSubscription(text)
                     return@setPositiveButton
@@ -881,6 +943,117 @@ class MainActivity : Activity() {
                 renderState()
             }
             .show()
+    }
+
+    private fun importAmneziaPremium(
+        vpnKey: String,
+        existingGroup: SubscriptionGroup? = store.subscriptionByUrl(vpnKey),
+    ) {
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+        var worker: Thread? = null
+
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Amnezia Premium")
+            .setMessage("Подключаюсь к cp.amnezia.org...")
+            .setCancelable(true)
+            .setNegativeButton("Отмена") { _, _ ->
+                cancelled.set(true)
+                worker?.interrupt()
+            }
+            .setOnCancelListener {
+                cancelled.set(true)
+                worker?.interrupt()
+            }
+            .show()
+
+        val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val timeoutRunnable = Runnable {
+            if (!completed.compareAndSet(false, true)) return@Runnable
+            cancelled.set(true)
+            worker?.interrupt()
+            if (!isFinishing && !isDestroyed) {
+                runCatching { progress.dismiss() }
+                AlertDialog.Builder(this)
+                    .setTitle("Таймаут Amnezia Premium")
+                    .setMessage("cp.amnezia.org не ответил за 15 секунд. Проверьте VPN и окно «Логи».")
+                    .setPositiveButton("ОК", null)
+                    .show()
+            }
+        }
+        timeoutHandler.postDelayed(timeoutRunnable, 15_000L)
+
+        app.bighead.vpn.vpn.DebugLog.append(
+            this,
+            "amnezia premium: fetching account info (socksPort=${BigHeadVpnService.activeSocksPort})",
+        )
+        worker = Thread {
+            val result = runCatching { AmneziaPremiumClient.fetchAccountInfo(this, vpnKey) }
+            runOnUiThread {
+                timeoutHandler.removeCallbacks(timeoutRunnable)
+                if (!completed.compareAndSet(false, true) || cancelled.get()) return@runOnUiThread
+                if (!isFinishing && !isDestroyed) {
+                    runCatching { progress.dismiss() }
+                }
+                result.onSuccess { info ->
+                    app.bighead.vpn.vpn.DebugLog.append(
+                        this,
+                        "amnezia premium: loaded ${info.countries.size} countries (${info.activeDeviceCount}/${info.maxDeviceCount})",
+                    )
+                    if (info.countries.isEmpty()) {
+                        Toast.makeText(this, "Список стран пуст", Toast.LENGTH_LONG).show()
+                        return@onSuccess
+                    }
+                    val oldActive = store.activeProfile
+                    val group = (existingGroup ?: SubscriptionGroup(
+                        id = UUID.randomUUID().toString(),
+                        name = "Amnezia Premium",
+                        url = vpnKey,
+                        updatedAt = 0L,
+                    )).copy(updatedAt = System.currentTimeMillis())
+
+                    val existingByName = store.profiles
+                        .filter { it.subscriptionId == group.id && !Protocol.isAwgPremiumUri(it.uri) }
+                        .associateBy { it.name }
+
+                    val imported = info.countries.map { country ->
+                        existingByName[country.name] ?: run {
+                            val uri = Protocol.encodeAwgPremiumUri(
+                                countryCode = country.code,
+                                declaredCountryCode = info.userCountryCode,
+                                name = country.name,
+                            )
+                            VpnProfile(
+                                id = UUID.nameUUIDFromBytes(uri.toByteArray()).toString(),
+                                name = country.name,
+                                uri = uri,
+                                protocol = Protocol.AMNEZIA_WG,
+                            )
+                        }
+                    }
+
+                    store.saveSubscription(group, imported)
+                    val activeRemoved = oldActive?.subscriptionId == group.id && store.profiles.none { it.id == oldActive.id }
+                    reconcileVpnAfterRemoval(activeRemoved)
+                    Toast.makeText(
+                        this,
+                        "Amnezia Premium: стран ${imported.size} (${info.activeDeviceCount}/${info.maxDeviceCount} слотов)",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    renderState()
+                }.onFailure { error ->
+                    app.bighead.vpn.vpn.DebugLog.append(this, "amnezia premium fetch failed", error)
+                    val msg = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+                    if (!isFinishing && !isDestroyed) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Ошибка Amnezia Premium")
+                            .setMessage(msg)
+                            .setPositiveButton("ОК", null)
+                            .show()
+                    }
+                }
+            }
+        }.apply { start() }
     }
 
     private fun isSubscriptionLink(text: String): Boolean {
@@ -911,6 +1084,11 @@ class MainActivity : Activity() {
             .setNeutralButton("Очистить") { _, _ ->
                 DebugLog.clear(this)
                 Toast.makeText(this, "Логи очищены", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("Копировать") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Big Head VPN Logs", logText))
+                Toast.makeText(this, "Логи скопированы", Toast.LENGTH_SHORT).show()
             }
             .show()
     }
@@ -1050,6 +1228,15 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { bottomMargin = dp(8) }
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setOnFocusChangeListener { view, focused ->
+                    view.background = rounded(
+                        if (focused || app.packageName in selected) COLOR_SIGNAL_SOFT else COLOR_SURFACE,
+                        dp(8),
+                        if (focused) COLOR_SIGNAL else COLOR_LINE,
+                    )
+                }
                 setOnClickListener {
                     if (app.packageName in selected) selected.remove(app.packageName) else selected.add(app.packageName)
                     renderAppSelectorRows(apps, selected, query, container, counter)
@@ -1077,6 +1264,9 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
             container.addView(row)
+        }
+        if (container.childCount > 0 && container.findFocus() == null) {
+            container.getChildAt(0).isFocusable = true
         }
     }
 
@@ -1246,6 +1436,7 @@ class MainActivity : Activity() {
     companion object {
         private const val VPN_PERMISSION_REQUEST = 42
         private const val NOTIFICATION_PERMISSION_REQUEST = 43
+        private const val CONF_FILE_REQUEST = 44
         private val COLOR_CANVAS = Color.rgb(20, 17, 26)
         private val COLOR_PANEL = Color.rgb(31, 27, 39)
         private val COLOR_SURFACE = Color.rgb(42, 36, 52)

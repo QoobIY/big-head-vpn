@@ -15,11 +15,20 @@ class LightweightTunnelEngine(
     private var socksServer: Socks5Server? = null
     private var xrayClient: XrayClient? = null
     private var hysteria2Client: Hysteria2Client? = null
+    private var amneziaWgClient: AmneziaWgClient? = null
     private var configFile: File? = null
     @Volatile private var hevStarted = false
+    @Volatile var activeSocksPort: Int? = null
+        private set
 
     fun start(profile: VpnProfile) {
         if (VpnService.prepare(service) != null) error("Нет разрешения Android VPN")
+
+        if (profile.protocol == Protocol.AMNEZIA_WG) {
+            val client = AmneziaWgClient(service, selectedPackages, profile).also { it.start() }
+            amneziaWgClient = client
+            return
+        }
 
         val socksPort = when (profile.protocol) {
             Protocol.VLESS -> {
@@ -41,6 +50,7 @@ class LightweightTunnelEngine(
                 hysteria2Client = client
                 client.port
             }
+            Protocol.AMNEZIA_WG -> error("Unreachable")
         }
 
         val pfd = openTun()
@@ -51,10 +61,12 @@ class LightweightTunnelEngine(
         DebugLog.append(service, "starting hev tunnel on socks port $socksPort")
         HevSocks5Tunnel.TProxyStartService(config.absolutePath, pfd.fd)
         hevStarted = true
+        activeSocksPort = socksPort
     }
 
     fun stop() {
         DebugLog.append(service, "engine stop begin")
+        activeSocksPort = null
         if (hevStarted) {
             hevStarted = false
             runCatching { HevSocks5Tunnel.TProxyStopService() }
@@ -72,6 +84,9 @@ class LightweightTunnelEngine(
         runCatching { hysteria2Client?.close() }
             .onFailure { DebugLog.append(service, "hysteria2 close failed", it) }
         hysteria2Client = null
+        runCatching { amneziaWgClient?.close() }
+            .onFailure { DebugLog.append(service, "amneziawg close failed", it) }
+        amneziaWgClient = null
         DebugLog.append(service, "engine stop end")
     }
 

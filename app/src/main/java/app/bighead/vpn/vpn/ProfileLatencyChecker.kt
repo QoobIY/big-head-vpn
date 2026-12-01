@@ -3,6 +3,7 @@ package app.bighead.vpn.vpn
 import android.content.Context
 import app.bighead.vpn.core.Protocol
 import app.bighead.vpn.core.VpnProfile
+import org.amnezia.awg.config.Config
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -18,7 +19,25 @@ class ProfileLatencyChecker(private val context: Context) {
         return when (profile.protocol) {
             Protocol.VLESS -> tcpConnectLatency(profile)
             Protocol.HYSTERIA -> hysteriaPing(profile)
+            Protocol.AMNEZIA_WG -> amneziaWgLatency(profile)
         }
+    }
+
+    private fun amneziaWgLatency(profile: VpnProfile): Long {
+        if (Protocol.isAwgPremiumUri(profile.uri)) {
+            error("Конфиг ещё не скачан")
+        }
+        val confText = Protocol.decodeAwgConf(profile.uri)
+        val config = Config.parse(confText.reader().buffered())
+        val host = config.peers.firstOrNull()
+            ?.endpoint
+            ?.orElse(null)
+            ?.host
+            ?: error("Endpoint не найден")
+        val start = System.nanoTime()
+        val reachable = java.net.InetAddress.getByName(host).isReachable(TIMEOUT_MS)
+        if (!reachable) error("Сервер не отвечает")
+        return elapsedMs(start)
     }
 
     private fun tcpConnectLatency(profile: VpnProfile): Long {

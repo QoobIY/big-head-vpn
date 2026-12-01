@@ -13,6 +13,7 @@ import android.widget.RemoteViews
 import android.widget.Toast
 import app.bighead.vpn.R
 import app.bighead.vpn.core.ProfileStore
+import app.bighead.vpn.core.Protocol
 import app.bighead.vpn.ui.MainActivity
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -27,10 +28,7 @@ class BigHeadVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopVpn(stopSelfAfter = true)
-            ACTION_SWITCH_PROFILE -> {
-                stopVpn(stopSelfAfter = false)
-                startVpn()
-            }
+            ACTION_SWITCH_PROFILE -> switchProfile()
             ACTION_NOTIFICATION_DISMISSED -> restoreNotificationIfNeeded()
             else -> startVpn()
         }
@@ -42,12 +40,50 @@ class BigHeadVpnService : VpnService() {
         super.onDestroy()
     }
 
+    private fun switchProfile() {
+        val profile = store.activeProfile
+        if (profile != null && Protocol.isAwgPremiumUri(profile.uri) && engine != null) {
+            val operationId = operation.incrementAndGet()
+            DebugLog.append(this, "pre-downloading ${profile.name} through active tunnel")
+            store.lastVpnError = null
+            store.vpnConnecting = true
+            store.vpnRunning = false
+            showForegroundNotification("Скачивание конфига", profile.name)
+            BigHeadVpnTileService.requestTileRefresh(this)
+            broadcastState()
+
+            worker = Thread {
+                val result = runCatching {
+                    AmneziaWgClient.prefetchPremiumConfig(this, store, profile)
+                }
+                Handler(Looper.getMainLooper()).post {
+                    if (operation.get() != operationId || stopping) return@post
+                    result.onSuccess {
+                        stopVpn(stopSelfAfter = false)
+                        startVpn()
+                    }.onFailure { error ->
+                        DebugLog.append(this, "pre-download failed", error)
+                        store.vpnConnecting = false
+                        store.vpnRunning = engine != null
+                        store.lastVpnError = error.message ?: "Не удалось скачать конфиг"
+                        Toast.makeText(this, store.lastVpnError, Toast.LENGTH_LONG).show()
+                        BigHeadVpnTileService.requestTileRefresh(this)
+                        broadcastState()
+                    }
+                }
+            }.apply { start() }
+            return
+        }
+        stopVpn(stopSelfAfter = false)
+        startVpn()
+    }
+
     private fun startVpn() {
         stopping = false
         val operationId = operation.incrementAndGet()
         val profile = store.activeProfile
         if (profile == null) {
-            val message = "Добавьте VLESS или Hysteria профиль"
+            val message = "Добавьте VLESS, Hysteria или AmneziaWG профиль"
             store.vpnConnecting = false
             store.vpnRunning = false
             store.lastVpnError = message
@@ -79,6 +115,7 @@ class BigHeadVpnService : VpnService() {
                     candidate.stop()
                     return@onSuccess
                 }
+                activeSocksPort = candidate.activeSocksPort
                 DebugLog.append(this, "start success")
                 store.vpnConnecting = false
                 store.vpnRunning = true
@@ -117,6 +154,7 @@ class BigHeadVpnService : VpnService() {
             return
         }
         stopping = true
+        activeSocksPort = null
         operation.incrementAndGet()
         DebugLog.append(this, "stop requested")
         worker?.interrupt()
@@ -240,6 +278,9 @@ class BigHeadVpnService : VpnService() {
     }
 
     companion object {
+        @Volatile
+        var activeSocksPort: Int? = null
+
         const val ACTION_STOP = "app.bighead.vpn.STOP"
         const val ACTION_START = "app.bighead.vpn.START"
         const val ACTION_SWITCH_PROFILE = "app.bighead.vpn.SWITCH_PROFILE"

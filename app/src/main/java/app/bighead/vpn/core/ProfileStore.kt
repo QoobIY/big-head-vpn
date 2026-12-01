@@ -2,6 +2,7 @@ package app.bighead.vpn.core
 
 import android.content.Context
 import android.util.Base64
+import org.amnezia.awg.config.Config
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -191,6 +192,8 @@ class ProfileStore(context: Context) {
     }
 
     fun importFromText(text: String): List<VpnProfile> {
+        importFromConf(text)?.let { return listOf(it) }
+
         val sources = buildList {
             add(text)
             decodeBase64Subscription(text)?.let(::add)
@@ -211,6 +214,32 @@ class ProfileStore(context: Context) {
             }
             .distinctBy { it.uri }
             .toList()
+    }
+
+    fun importFromConf(confText: String, nameHint: String? = null): VpnProfile? {
+        val trimmed = confText.trim()
+        if (!trimmed.contains("[Interface]", ignoreCase = true) || !trimmed.contains("[Peer]", ignoreCase = true)) {
+            return null
+        }
+        val config = runCatching {
+            Config.parse(trimmed.reader().buffered())
+        }.getOrNull() ?: return null
+
+        val endpointHost = config.peers.firstOrNull()
+            ?.endpoint
+            ?.orElse(null)
+            ?.host
+            ?.takeIf { it.isNotBlank() }
+        val resolvedName = nameHint?.trim()?.takeIf { it.isNotBlank() }
+            ?: endpointHost
+            ?: Protocol.AMNEZIA_WG.label
+        val uri = Protocol.encodeAwgUri(trimmed, resolvedName)
+        return VpnProfile(
+            id = UUID.nameUUIDFromBytes(uri.toByteArray()).toString(),
+            name = resolvedName,
+            uri = uri,
+            protocol = Protocol.AMNEZIA_WG,
+        )
     }
 
     private fun decodeBase64Subscription(text: String): String? {
@@ -295,6 +324,6 @@ class ProfileStore(context: Context) {
         private const val KEY_PROFILE_LATENCIES = "profile_latencies"
         private const val KEY_SUBSCRIPTIONS = "subscriptions"
         private const val KEY_COLLAPSED_SUBSCRIPTIONS = "collapsed_subscriptions"
-        private val PROFILE_URI_REGEX = Regex("""(?i)\b(?:vless|hysteria2|hysteria|hy2)://[^\s"'<>]+""")
+        private val PROFILE_URI_REGEX = Regex("""(?i)\b(?:vless|hysteria2|hysteria|hy2|awg)://[^\s"'<>]+""")
     }
 }

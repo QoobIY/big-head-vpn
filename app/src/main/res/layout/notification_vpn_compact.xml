@@ -4,7 +4,7 @@
     android:background="@drawable/notification_panel" android:paddingStart="12dp" android:paddingEnd="4dp">
     <LinearLayout android:id="@+id/notification_info"
         android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-        android:orientation="vertical" android:gravity="center_vertical" android:paddingEnd="6dp">
+        android:orientation="vertical" android:gravity="center_vertical" android:paddingStart="0dp" android:paddingEnd="6dp">
         <TextView android:id="@+id/notification_title"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:textSize="13sp" android:textStyle="bold" android:textColor="#F5EFFA"

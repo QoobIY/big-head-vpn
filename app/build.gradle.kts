@@ -11,8 +11,8 @@ android {
         applicationId = "app.bighead.vpn"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 10
+        versionName = "0.3.5"
     }
 
     compileOptions {
@@ -27,6 +27,12 @@ android {
         }
     }
 
+}
+
+dependencies {
+    implementation("androidx.annotation:annotation:1.9.1")
+    implementation("androidx.collection:collection:1.5.0")
+    compileOnly("com.google.code.findbugs:jsr305:3.0.2")
 }
 
 kotlin {

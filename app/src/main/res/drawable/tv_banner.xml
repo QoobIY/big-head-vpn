@@ -1,0 +1,10 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#14111A" />
+        </shape>
+    </item>
+    <item android:width="120dp" android:height="120dp" android:gravity="center">
+        <bitmap android:src="@drawable/ic_brand" android:gravity="center" />
+    </item>
+</layer-list>
